@@ -176,12 +176,14 @@ test('buildLiveModel keeps JAR and MRPACK separate and shows both totals', () =>
   // JAR: all-time 12, since launch 2
   assert.equal(model.jar.total, 12);
   assert.equal(model.jar.live, 2);
-  assert.equal(model.jar.name, 'azyronclient-1.0.0.jar');
-  assert.equal(model.jar.sizeLabel, '161 KB');
+  assert.equal(model.jar.asset.name, 'azyronclient-1.0.0.jar');
+  assert.equal(model.jar.asset.sizeLabel, '161 KB');
+  assert.equal(model.jar.count, 1, 'one JAR in this fixture');
 
   // MRPACK tracked independently
   assert.equal(model.mrpack.total, 5);
   assert.equal(model.mrpack.live, 0);
+  assert.equal(model.mrpack.count, 1);
 
   // shares are of the combined since-launch total
   assert.equal(model.jar.share, 100);
@@ -206,7 +208,9 @@ test('a release without a baseline reports null, not GitHub history', () => {
 test('offline and stale payloads are labelled honestly', () => {
   const offline = buildLiveModel({ ok: false, assets: [], fetchedAt: null }, null);
   assert.equal(offline.state, 'offline');
-  assert.equal(offline.jar.name, 'Not in this release');
+  assert.equal(offline.jar.asset, null, 'no file is invented when there is no release');
+  assert.equal(offline.jar.count, 0);
+  assert.equal(offline.groups.length, 0);
 
   const stale = buildLiveModel({ ...release, ok: true, stale: true }, sinceLaunch);
   assert.equal(stale.state, 'cached');
@@ -291,4 +295,98 @@ test('the refresh does not depend on a fresh cache (a stale cache used to skip t
   // The old short-circuit returned cached JSON for CACHE_TTL_MS, so a "1 second"
   // refresh was really one fetch per cached TTL. Counters change every second.
   assert.doesNotMatch(data, /if \(!force && cached\?\.data && now - \(cached\.at \|\| 0\) < \(cached\.ttl/);
+});
+
+/* ------------------------------------------ V2.1.0: 24 files, 12 versions */
+
+const v2Assets = ['1.21', '1.21.1', '1.21.2', '1.21.3', '1.21.4', '1.21.5', '1.21.6',
+  '1.21.7', '1.21.8', '1.21.9', '1.21.10', '1.21.11'].flatMap((mc, i) => [
+  {
+    id: 1000 + i,
+    name: `azyronclient-2.1.0+mc${mc}.jar`,
+    kind: 'jar',
+    minecraft: mc,
+    downloads: 10,
+    sizeLabel: '241 KB',
+  },
+  {
+    id: 2000 + i,
+    name: `azyron-client-2.1.0+mc${mc}.mrpack`,
+    kind: 'mrpack',
+    minecraft: mc,
+    downloads: 20,
+    sizeLabel: '6.9 MB',
+  },
+]);
+
+const v2Release = { ok: true, stale: false, version: '2.1.0', fetchedAt: '2026-11-26T00:00:00.000Z', assets: v2Assets };
+const v2Since = {
+  total: 0,
+  byKind: { jar: 0, mrpack: 0 },
+  hasBaseline: true,
+  perAsset: v2Assets.map((a) => ({ id: a.id, name: a.name, kind: a.kind, live: a.downloads, baseline: a.downloads, since: 0 })),
+};
+
+test('V2.1.0 groups all 24 files into 12 Minecraft versions', () => {
+  const model = buildLiveModel(v2Release, v2Since);
+  assert.equal(model.fileCount, 24);
+  assert.equal(model.minecraftCount, 12);
+  assert.equal(model.groups.length, 12);
+  for (const group of model.groups) {
+    assert.equal(group.assets.length, 2, `${group.minecraft}: one JAR and one MRPACK`);
+    assert.ok(group.jar, `${group.minecraft} must expose its JAR`);
+    assert.ok(group.mrpack, `${group.minecraft} must expose its MRPACK`);
+  }
+});
+
+test('V2.1.0 versions are ordered newest-first, numerically', () => {
+  const model = buildLiveModel(v2Release, v2Since);
+  assert.deepEqual(
+    model.groups.map((g) => g.minecraft),
+    ['1.21.11', '1.21.10', '1.21.9', '1.21.8', '1.21.7', '1.21.6', '1.21.5',
+      '1.21.4', '1.21.3', '1.21.2', '1.21.1', '1.21'],
+  );
+});
+
+test('the recommended version is the newest one present', () => {
+  const model = buildLiveModel(v2Release, v2Since);
+  assert.equal(model.recommended.minecraft, '1.21.11');
+  assert.equal(model.recommended.jar.name, 'azyronclient-2.1.0+mc1.21.11.jar');
+
+  // if 1.21.11 were missing, the next newest is recommended instead
+  const without = { ...v2Release, assets: v2Assets.filter((a) => a.minecraft !== '1.21.11') };
+  const fallback = buildLiveModel(without, v2Since);
+  assert.equal(fallback.recommended.minecraft, '1.21.10');
+});
+
+test('per-kind totals sum across every Minecraft version', () => {
+  const since = {
+    total: 4,
+    byKind: { jar: 3, mrpack: 1 },
+    hasBaseline: true,
+    perAsset: v2Assets.map((a, i) => ({
+      id: a.id,
+      name: a.name,
+      kind: a.kind,
+      live: a.downloads,
+      baseline: a.downloads,
+      since: i < 3 ? 1 : i === 12 ? 1 : 0, // three JARs + one MRPACK
+    })),
+  };
+  const model = buildLiveModel(v2Release, since);
+  assert.equal(model.byKind.jar, 3, 'a JAR download on any version counts');
+  assert.equal(model.byKind.mrpack, 1);
+  assert.equal(model.total, 4);
+  assert.equal(model.totalAllTimeByKind.jar, 120, '12 versions × 10');
+  assert.equal(model.totalAllTimeByKind.mrpack, 240, '12 versions × 20');
+  assert.equal(model.jar.count, 12);
+  assert.equal(model.mrpack.count, 12);
+});
+
+test('a release with no Minecraft versions still works (single-file fallback)', () => {
+  const model = buildLiveModel(release, sinceLaunch, new Date('2026-11-17T15:00:00.500Z').getTime());
+  assert.equal(model.minecraftCount, 0);
+  assert.equal(model.groups.length, 1, 'unversioned assets form one group');
+  assert.equal(model.groups[0].minecraft, null);
+  assert.equal(model.recommended.minecraft, null, 'no version is invented');
 });

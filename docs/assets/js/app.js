@@ -15,6 +15,8 @@ import {
   getReleaseHistory,
   getLocalDownloads,
   getDiagnostics,
+  minecraftOf,
+  compareMinecraft,
 } from './github-data.js';
 import { loadBaseline, computeSinceLaunch, mergeSources } from './counter.js';
 import { loadEvents, summariseEvents } from './event-store.js';
@@ -28,6 +30,8 @@ import {
   LIVE_LABELS,
   pickAssetByKind,
   buildLiveModel,
+  groupByMinecraft,
+  recommendedVersion,
 } from './live-stats.js';
 
 /**
@@ -506,6 +510,8 @@ function renderAssets(release) {
   const grid = $('#assetGrid');
   if (!grid) return;
   grid.setAttribute('aria-busy', 'false');
+  // Density switch: a 24-file release uses a tighter grid than a 2-file one.
+  grid.dataset.count = release.assets.length > 4 ? 'many' : 'few';
 
   if (!release.assets.length) {
     grid.innerHTML = `
@@ -1044,45 +1050,51 @@ function setBar(el, percent) {
 function renderLiveStats(model) {
   state.live = model;
 
-  // combined total + split
+  // combined total + per-kind split, summed over every Minecraft version
   animateCount($('#liveTotal'), model.total);
   const totalSub = $('#liveTotalSub');
   if (totalSub) {
     const html =
-      `JAR ${escapeHtml(formatCount(model.jar.live))} &nbsp;+&nbsp; MRPACK ${escapeHtml(formatCount(model.mrpack.live))}`;
+      `JAR ${escapeHtml(formatCount(model.byKind.jar))} &nbsp;+&nbsp; MRPACK ${escapeHtml(formatCount(model.byKind.mrpack))}`;
     if (totalSub.innerHTML !== html) totalSub.innerHTML = html;
   }
 
-  // JAR card
-  setText($('#liveJarFile'), model.jar.name);
-  setText($('#liveJarSize'), model.jar.asset ? `${model.jar.sizeLabel} · ${model.versionLabel}` : '—');
-  setText($('#liveJarBtnMeta'), model.versionLabel);
-  animateCount($('#liveJarTotal'), model.jar.total);
-  animateCount($('#liveJarLive'), model.jar.live);
-  setBar($('#liveJarBar'), model.jar.share);
+  // The recommended version's pair, shown large.
+  const mcLabel = model.recommended?.minecraft ? `MC ${model.recommended.minecraft}` : '—';
+  const grid = $('#liveGrid');
+  if (grid) grid.dataset.recommendedMc = model.recommended?.minecraft || '';
 
-  // MRPACK card
-  setText($('#liveMrpackFile'), model.mrpack.name);
-  setText($('#liveMrpackSize'), model.mrpack.asset ? `${model.mrpack.sizeLabel} · ${model.versionLabel}` : '—');
-  setText($('#liveMrpackBtnMeta'), model.versionLabel);
-  animateCount($('#liveMrpackTotal'), model.mrpack.total);
-  animateCount($('#liveMrpackLive'), model.mrpack.live);
-  setBar($('#liveMrpackBar'), model.mrpack.share);
+  for (const [kind, cardId, mcId, fileId, sizeId, metaId, totalId, liveId, barId] of [
+    ['jar', 'liveJar', 'liveJarMc', 'liveJarFile', 'liveJarSize', 'liveJarBtnMeta', 'liveJarTotal', 'liveJarLive', 'liveJarBar'],
+    ['mrpack', 'liveMrpack', 'liveMrpackMc', 'liveMrpackFile', 'liveMrpackSize', 'liveMrpackBtnMeta', 'liveMrpackTotal', 'liveMrpackLive', 'liveMrpackBar'],
+  ]) {
+    const summary = model[kind];
+    const asset = summary.asset;
+    setText($(`#${mcId}`), mcLabel);
+    setText($(`#${fileId}`), asset?.name || 'Not in this release');
+    setText($(`#${sizeId}`), asset ? `${asset.sizeLabel || formatBytes(asset.size)} · ${model.versionLabel}` : '—');
+    setText($(`#${metaId}`), model.versionLabel);
+    animateCount($(`#${totalId}`), summary.total);
+    animateCount($(`#${liveId}`), summary.live);
+    setBar($(`#${barId}`), summary.share);
 
-  // download buttons — enabled only when the asset really exists
-  for (const kind of ['jar', 'mrpack']) {
     const btn = $(`[data-live-download="${kind}"]`);
-    if (!btn) continue;
-    const asset = model[kind].asset;
-    btn.disabled = !asset;
-    btn.dataset.downloadAsset = asset?.id ?? '';
-    if (asset) {
-      btn.setAttribute('aria-label', `Download ${asset.name}`);
-      btn.title = `Direct download: ${asset.name}`;
+    if (btn) {
+      btn.disabled = !asset;
+      btn.dataset.downloadAsset = asset?.id ?? '';
+      if (asset) {
+        btn.setAttribute('aria-label', `Download ${asset.name}`);
+        btn.title = `Direct download: ${asset.name}`;
+      }
     }
+    // A card with no matching file is honest about it rather than showing 0.
+    const card = $(`#${cardId}`);
+    if (card) card.dataset.present = asset ? 'true' : 'false';
   }
 
-  const grid = $('#liveGrid');
+  renderVersionList(model);
+  assertAssetCoverage(model);
+
   if (grid) grid.setAttribute('aria-busy', 'false');
 
   // LIVE badge + "updated …" line
@@ -1096,6 +1108,130 @@ function renderLiveStats(model) {
     if (model.state === 'offline') setText(updated, 'GitHub unreachable — numbers unavailable');
     else if (model.fetchedAt) setText(updated, relativeLabel(model.fetchedAt));
     else setText(updated, 'waiting for first update');
+  }
+}
+
+/**
+ * The "All Minecraft versions" list.
+ *
+ * Every version in the release gets a row with its JAR and its .mrpack, each
+ * showing the real file name, size, GitHub download count and a direct
+ * download button. Built entirely from the live asset list, so a version added
+ * to a future release appears here without touching this file.
+ *
+ * Re-rendered only when the shape changes (versions/files), otherwise the
+ * counts are patched in place — replacing the DOM every second would make the
+ * buttons unusable while someone is reaching for one.
+ */
+function renderVersionList(model) {
+  const section = $('#mcAll');
+  const list = $('#mcList');
+  if (!section || !list) return;
+
+  const groups = model.groups || [];
+  const recommendedMc = model.recommended?.minecraft || null;
+  // The recommended version already has the big cards; a short list does not
+  // need a second copy of everything, so show the section from 3 versions up.
+  const showAll = model.minecraftCount >= 3;
+
+  section.hidden = !showAll;
+  if (!showAll) {
+    list.innerHTML = '';
+    return;
+  }
+
+  setText($('#mcAllSub'), `${model.fileCount} files · ${model.minecraftCount} Minecraft versions · ${model.versionLabel}`);
+  setText(
+    $('#mcAllToggleText'),
+    list.hidden ? `SHOW ALL VERSIONS (${model.minecraftCount})` : 'HIDE VERSION LIST',
+  );
+
+  const signature = groups
+    .map((g) => `${g.minecraft}:${g.assets.map((a) => a.id).join('|')}`)
+    .join(',');
+  if (list.dataset.signature === signature) {
+    paintVersionCounts(model);
+    return;
+  }
+  list.dataset.signature = signature;
+
+  list.innerHTML = groups
+    .map((group) => {
+      const isRecommended = group.minecraft === recommendedMc;
+      const verLabel = group.minecraft ? `MC ${group.minecraft}` : 'Unversioned files';
+      const fileFor = (kind) => {
+        const asset = group[kind];
+        if (!asset) {
+          return `<div class="mc-file"><span class="mc-row__missing">No ${kind === 'jar' ? 'JAR' : 'MRPACK'} for this version</span></div>`;
+        }
+        return `
+          <div class="mc-file">
+            <span class="mc-file__type mc-file__type--${escapeHtml(kind)}">${kind === 'jar' ? 'JAR' : 'MRPACK'}</span>
+            <span class="mc-file__body">
+              <span class="mc-file__name" title="${escapeHtml(asset.name)}">${escapeHtml(asset.name)}</span>
+              <span class="mc-file__stats">
+                <span>SIZE <b>${escapeHtml(asset.sizeLabel || formatBytes(asset.size))}</b></span>
+                <span>DOWNLOADS <b data-mc-downloads="${asset.id}">${formatNumber(asset.downloads)}</b></span>
+                <span>SINCE V2 <b data-mc-since="${asset.id}">${formatNumber(asset.since)}</b></span>
+              </span>
+            </span>
+            <button class="mc-file__get" type="button" data-download-asset="${escapeHtml(String(asset.id))}"
+              title="Direct download: ${escapeHtml(asset.name)}" aria-label="Download ${escapeHtml(asset.name)}">
+              GET
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0 4-4m-4 4-4-4M5 20h14"/></svg>
+            </button>
+          </div>`;
+      };
+
+      return `
+        <div class="mc-row" data-mc="${escapeHtml(group.minecraft || '')}" data-recommended="${isRecommended}">
+          <div class="mc-row__ver">
+            <strong>${escapeHtml(verLabel)}</strong>
+            ${isRecommended
+              ? '<span class="mc-row__badge">RECOMMENDED</span>'
+              : `<span class="mc-row__badge mc-row__badge--none">${group.assets.length} FILE${group.assets.length === 1 ? '' : 'S'}</span>`}
+          </div>
+          ${fileFor('jar')}
+          ${fileFor('mrpack')}
+        </div>`;
+    })
+    .join('');
+
+  // Same download path as every other button on the page: verified
+  // browser_download_url, progress modal, real progress.
+  $$('[data-download-asset]', list).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const asset = state.release?.assets.find((a) => String(a.id) === String(btn.dataset.downloadAsset));
+      if (asset) startDownload(asset, btn.closest('.mc-row'));
+    });
+  });
+}
+
+/** Patch live numbers into the version list without touching the DOM shape. */
+function paintVersionCounts(model) {
+  for (const group of model.groups || []) {
+    for (const asset of group.assets) {
+      const dl = document.querySelector(`[data-mc-downloads="${asset.id}"]`);
+      if (dl) {
+        const next = formatNumber(asset.downloads);
+        if (dl.textContent !== next) dl.textContent = next;
+      }
+      const since = document.querySelector(`[data-mc-since="${asset.id}"]`);
+      if (since) {
+        const next = formatNumber(asset.since);
+        if (since.textContent !== next) since.textContent = next;
+      }
+    }
+  }
+}
+
+/** Confirm the total asset count so a shortened list cannot pass for the whole release. */
+function assertAssetCoverage(model) {
+  const assets = state.release?.assets?.length || 0;
+  if (!assets) return;
+  const shown = (model.groups || []).reduce((sum, group) => sum + group.assets.length, 0);
+  if (shown !== assets) {
+    console.warn(`[assets] grouped ${shown} of ${assets} release assets — some are not rendered`);
   }
 }
 
@@ -1373,14 +1509,50 @@ function renderChangelog(payload) {
     return;
   }
 
-  list.innerHTML = payload.releases
+  // Newest first, defensively: the API already sorts, but the LATEST badge must
+  // never land on the wrong entry if that ever changes.
+  const releases = payload.releases
+    .filter((release) => !release.draft)
+    .slice()
+    .sort((a, b) => new Date(b.publishedAt || 0) - new Date(a.publishedAt || 0));
+
+  list.innerHTML = releases
     .map((release, index) => {
-      const files = release.assets
+      const assets = release.assets || [];
+      const byKind = assets.reduce((acc, asset) => {
+        const kind = (asset.kind || 'file').toUpperCase();
+        acc[kind] = (acc[kind] || 0) + 1;
+        return acc;
+      }, {});
+      const mcVersions = [...new Set(assets.map((a) => minecraftOf(a.name)).filter(Boolean))];
+
+      // A summary chip per kind, so a 24-file release stays readable instead of
+      // printing 24 near-identical file names.
+      const summary = Object.entries(byKind)
+        .map(([kind, count]) => `<span class="timeline__chip"><b>${escapeHtml(kind)}</b>×${count}</span>`)
+        .join('');
+
+      const fullList = assets
         .map(
           (asset) =>
-            `<span class="timeline__file"><b>${escapeHtml(asset.kind.toUpperCase())}</b>${escapeHtml(asset.name)} · ${escapeHtml(formatBytes(asset.size))}</span>`,
+            `<span class="timeline__file"><b>${escapeHtml((asset.kind || 'file').toUpperCase())}</b>${escapeHtml(asset.name)} · ${escapeHtml(formatBytes(asset.size))}</span>`,
         )
         .join('');
+
+      const filesHtml = assets.length
+        ? `<div class="timeline__files">
+             <span class="timeline__filesum">
+               ${summary}
+               ${mcVersions.length > 1 ? `<span class="timeline__chip timeline__chip--muted">MC ${escapeHtml(minecraftRange(mcVersions))}</span>` : ''}
+             </span>
+             ${
+               assets.length > 4
+                 ? `<details class="timeline__all"><summary>ALL ${assets.length} FILES</summary><div class="timeline__filelist">${fullList}</div></details>`
+                 : fullList
+             }
+           </div>`
+        : '';
+
       return `
       <div class="timeline__item">
         <span class="timeline__dot" aria-hidden="true"></span>
@@ -1393,7 +1565,7 @@ function renderChangelog(payload) {
           </div>
           ${release.name ? `<h3 class="timeline__name">${escapeHtml(release.name)}</h3>` : ''}
           <p class="timeline__body">${escapeHtml(release.body || 'No release notes were published for this version.')}</p>
-          <div class="timeline__files">${files}</div>
+          ${filesHtml}
           <a class="timeline__link" href="${escapeHtml(release.htmlUrl)}" target="_blank" rel="noopener noreferrer">
             RELEASE PAGE
             <svg viewBox="0 0 24 24"><path d="M7 17 17 7m0 0H9m8 0v8"/></svg>
@@ -1402,6 +1574,15 @@ function renderChangelog(payload) {
       </div>`;
     })
     .join('');
+}
+
+/** "1.21 – 1.21.11" for the changelog chip, or a single version. */
+function minecraftRange(versions) {
+  if (!versions.length) return '';
+  const sorted = versions.slice().sort(compareMinecraft);
+  const first = sorted[0];
+  const last = sorted[sorted.length - 1];
+  return first === last ? first : `${first} – ${last}`;
 }
 
 async function loadChangelog() {
@@ -1460,6 +1641,21 @@ function initMisc() {
     });
   });
 
+  // "SHOW ALL VERSIONS" — collapsed by default so the section stays scannable.
+  const mcToggle = $('#mcAllToggle');
+  const mcList = $('#mcList');
+  if (mcToggle && mcList) {
+    mcToggle.addEventListener('click', () => {
+      const open = mcList.hidden;
+      mcList.hidden = !open;
+      mcToggle.setAttribute('aria-expanded', String(open));
+      setText($('#mcAllToggleText'), open ? 'HIDE VERSION LIST' : 'SHOW ALL VERSIONS');
+      if (open && !mcList.dataset.revealed) {
+        mcList.dataset.revealed = 'true';
+      }
+    });
+  }
+
   $('#retryFetch')?.addEventListener('click', async () => {
     const release = await pollStats(true);
     if (release?.ok) toast('Reconnected to GitHub releases.', 'ok');
@@ -1502,11 +1698,13 @@ async function boot() {
   window.addEventListener('resize', () => { initMarquee(); });
   initMisc();
   bindLiveCards();
-  initPolling();
 
-  // The launch snapshot must be known before the first render, otherwise the
-  // headline would briefly show GitHub's all-time figure.
+  // The launch snapshot must be known before ANY render runs, otherwise the
+  // headline and the per-file "since launch" cells would briefly show GitHub's
+  // all-time figures (or zero) as if they were since-launch numbers. So load it
+  // first, and only then start the polling loop.
   state.baseline = await loadBaseline();
+  initPolling();
   await pollStats();
   loadChangelog();
   checkVersion();

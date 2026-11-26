@@ -48,7 +48,7 @@ function startUpstream() {
       if (req.url.startsWith('/repos/') && req.url.includes('/releases?')) {
         upstreamCalls.history += 1;
         res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify([releasePayload()]));
+        res.end(JSON.stringify([releasePayload(), legacyReleasePayload()]));
         return;
       }
       if (req.url.startsWith('/asset/')) {
@@ -63,7 +63,10 @@ function startUpstream() {
           res.end('<html>nope</html>');
           return;
         }
-        const body = req.url.endsWith('.jar') ? JAR_BYTES : MRPACK_BYTES;
+        // GitHub percent-encodes the "+" in these file names; decode it the way
+        // a real server would before deciding which file was asked for.
+        const requested = decodeURIComponent(req.url.split('/asset/')[1] || '');
+        const body = requested.endsWith('.jar') ? JAR_BYTES : MRPACK_BYTES;
         const range = req.headers.range;
         if (range) {
           const [start, end] = range.replace('bytes=', '').split('-');
@@ -89,13 +92,57 @@ function startUpstream() {
   });
 }
 
+/** The 12 Minecraft versions V2.1.0 ships, exactly as GitHub lists them. */
+const MC_VERSIONS = ['1.21', '1.21.1', '1.21.2', '1.21.3', '1.21.4', '1.21.5',
+  '1.21.6', '1.21.7', '1.21.8', '1.21.9', '1.21.10', '1.21.11'];
+
+const V2_TAG = 'azyronclient-v2.1.0';
+
+/** Deterministic fake ids/counts so assertions can be exact. */
+function v2Assets() {
+  return MC_VERSIONS.flatMap((mc, i) => [
+    {
+      id: 791404400 + i * 2,
+      name: `azyron-client-2.1.0+mc${mc}.mrpack`,
+      size: MRPACK_BYTES.length,
+      download_count: 20 + i,
+      content_type: 'application/x-modrinth-modpack+zip',
+      // Matches GitHub's real encoding of the "+" in the file name.
+      browser_download_url: `${upstreamUrl}/asset/${encodeURIComponent(`azyron-client-2.1.0+mc${mc}.mrpack`)}`,
+    },
+    {
+      id: 791404401 + i * 2,
+      name: `azyronclient-2.1.0+mc${mc}.jar`,
+      size: JAR_BYTES.length,
+      download_count: 10 + i,
+      content_type: 'application/java-archive',
+      browser_download_url: `${upstreamUrl}/asset/${encodeURIComponent(`azyronclient-2.1.0+mc${mc}.jar`)}`,
+    },
+  ]);
+}
+
 function releasePayload() {
   return {
+    tag_name: V2_TAG,
+    name: 'AZYRON CLIENT V2 v2.1.0',
+    body: 'AZYRON CLIENT V2 v2.1.0 — universal Minecraft 1.21.x compatibility update.',
+    published_at: '2026-11-25T12:09:24Z',
+    updated_at: '2026-11-25T12:09:24Z',
+    prerelease: false,
+    draft: false,
+    html_url: `https://github.com/blazemc125/AzyronClient/releases/tag/${V2_TAG}`,
+    assets: v2Assets(),
+  };
+}
+
+/** A V1 release, for the changelog history assertions. */
+function legacyReleasePayload() {
+  return {
     tag_name: 'azyronclient-v1.0.0',
-    name: 'AZYRON CLIENT v1.0.0',
-    body: 'AZYRON CLIENT — PERFORMANCE. SMOOTHNESS. STYLE.',
+    name: 'AZYRON CLIENT v1.0.0 Released',
+    body: 'legacy',
     published_at: '2026-11-17T05:54:56Z',
-    updated_at: '2026-11-17T06:05:20Z',
+    updated_at: '2026-11-17T05:54:56Z',
     prerelease: false,
     draft: false,
     html_url: 'https://github.com/blazemc125/AzyronClient/releases/tag/azyronclient-v1.0.0',
@@ -107,14 +154,6 @@ function releasePayload() {
         download_count: 7,
         content_type: 'application/x-modrinth-modpack+zip',
         browser_download_url: `${upstreamUrl}/asset/azyron-client-1.0.0.mrpack`,
-      },
-      {
-        id: 757856668,
-        name: 'azyronclient-1.0.0.jar',
-        size: JAR_BYTES.length,
-        download_count: 3,
-        content_type: 'application/java-archive',
-        browser_download_url: `${upstreamUrl}/asset/azyronclient-1.0.0.jar`,
       },
     ],
   };
@@ -151,22 +190,61 @@ test('release endpoint normalises GitHub metadata', async () => {
   const body = await res.json();
 
   assert.equal(body.ok, true);
-  assert.equal(body.version, '1.0.0');
-  assert.equal(body.assets.length, 2);
+  assert.equal(body.version, '2.1.0');
+  assert.equal(body.tag, V2_TAG);
+  assert.equal(body.assets.length, 24, 'every asset of the release is exposed, not a curated pair');
 
-  const jar = body.assets.find((a) => a.kind === 'jar');
-  const mrpack = body.assets.find((a) => a.kind === 'mrpack');
-  assert.ok(jar && mrpack, 'both asset kinds detected');
+  // 12 Minecraft versions × (JAR + MRPACK)
+  const jars = body.assets.filter((a) => a.kind === 'jar');
+  const packs = body.assets.filter((a) => a.kind === 'mrpack');
+  assert.equal(jars.length, 12);
+  assert.equal(packs.length, 12);
+  assert.equal(body.totals.files, 24);
+
+  // Expected downloads straight from the fixture: mrpack = 20+i, jar = 10+i.
+  const mcOf = (name) => /mc(\d+\.\d+(?:\.\d+)?)\./.exec(name)[1];
+  const expected = v2Assets().reduce((sum, a) => sum + a.download_count, 0);
+  assert.equal(body.totals.downloads, expected);
+  for (const asset of body.assets) {
+    const i = MC_VERSIONS.indexOf(mcOf(asset.name));
+    assert.ok(i >= 0, `${asset.name}: Minecraft version not in the fixture`);
+    assert.equal(asset.downloads, (asset.kind === 'jar' ? 10 : 20) + i, `${asset.name}: wrong count`);
+  }
+
+  const jar = body.assets.find((a) => a.name === 'azyronclient-2.1.0+mc1.21.11.jar');
+  assert.ok(jar, 'the newest Minecraft build is present');
   assert.equal(jar.size, JAR_BYTES.length);
   assert.equal(jar.sizeLabel, '64.0 KB');
-  assert.equal(jar.downloads, 3);
-  assert.equal(body.totals.downloads, 10);
-  assert.equal(body.totals.files, 2);
 
-  // The public payload must expose a same-origin download route, never a raw
-  // HTML page or a release-page redirect.
-  assert.match(jar.downloadUrl, /^\/api\/download\/757856668/);
+  // The file name keeps its "+" and is not mangled on the way through.
+  assert.match(jar.name, /\+mc1\.21\.11\.jar$/);
+
+  // Every asset must be reachable through the same-origin download route, and
+  // none may point at a release page.
+  for (const asset of body.assets) {
+    assert.match(asset.downloadUrl, /^\/api\/download\/\d+(\?name=[^&]+)?$/, `${asset.name} has no download route`);
+  }
   assert.ok(!body.assets.some((a) => a.downloadUrl.includes('releases/tag')));
+});
+
+test('every one of the 24 assets descends from a real, distinct file', async () => {
+  const body = await (await fetch(`${baseUrl}/api/release`)).json();
+  const seen = new Set();
+  for (const asset of body.assets) {
+    // The server's public shape calls the upstream URL `githubUrl` (the direct
+    // asset link, never a release page). It must escape the "+" that is
+    // literally part of these file names.
+    const upstreamUrlForAsset = asset.githubUrl;
+    assert.ok(upstreamUrlForAsset, `${asset.name}: missing upstream URL`);
+    assert.ok(
+      upstreamUrlForAsset.includes(asset.name.replace(/\+/g, '%2B')),
+      `${asset.name}: url must encode its own name`,
+    );
+    assert.ok(!upstreamUrlForAsset.includes('releases/tag'), `${asset.name}: must not point at a release page`);
+    assert.ok(!seen.has(asset.name), `${asset.name} listed twice`);
+    seen.add(asset.name);
+  }
+  assert.equal(seen.size, 24);
 });
 
 test('server cache collapses concurrent polls into one upstream request', async () => {
@@ -176,11 +254,17 @@ test('server cache collapses concurrent polls into one upstream request', async 
   assert.equal(upstreamCalls.release - before, 0, 'served entirely from cache');
 });
 
+// The V2.1.0 JAR for 1.21.11, from the fixture above.
+const NEWEST_JAR_ID = 791404401 + (MC_VERSIONS.length - 1) * 2;
+const NEWEST_MRPACK_ID = NEWEST_JAR_ID - 1;
+
 test('download streams the real binary with attachment headers', async () => {
-  const res = await fetch(`${baseUrl}/api/download/757856668`);
+  const res = await fetch(`${baseUrl}/api/download/${NEWEST_JAR_ID}`);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('content-type'), 'application/java-archive');
-  assert.match(res.headers.get('content-disposition'), /attachment; filename="azyronclient-1\.0\.0\.jar"/);
+  // GitHub's own file name survives to the client, percent-encoded "+" and all.
+  assert.match(res.headers.get('content-disposition'), /attachment; filename="azyronclient-2\.1\.0\+mc1\.21\.11\.jar"/);
+  assert.match(res.headers.get('content-disposition'), /filename\*=UTF-8''azyronclient-2\.1\.0%2Bmc1\.21\.11\.jar/);
   const buf = Buffer.from(await res.arrayBuffer());
   assert.equal(buf.length, JAR_BYTES.length);
   assert.equal(createHash('sha256').update(buf).digest('hex'), createHash('sha256').update(JAR_BYTES).digest('hex'));
@@ -188,7 +272,7 @@ test('download streams the real binary with attachment headers', async () => {
 });
 
 test('download supports range requests', async () => {
-  const res = await fetch(`${baseUrl}/api/download/757856664`, { headers: { Range: 'bytes=0-3' } });
+  const res = await fetch(`${baseUrl}/api/download/${NEWEST_MRPACK_ID}`, { headers: { Range: 'bytes=0-3' } });
   assert.equal(res.status, 206);
   const buf = Buffer.from(await res.arrayBuffer());
   assert.equal(buf.length, 4);
@@ -198,21 +282,21 @@ test('download supports range requests', async () => {
 test('proxied downloads are counted (real, never invented)', async () => {
   // Range/resume requests deliberately do NOT count as extra downloads.
   const before = (await (await fetch(`${baseUrl}/api/stats`)).json()).totals.proxied;
-  const full = await fetch(`${baseUrl}/api/download/757856668`);
+  const full = await fetch(`${baseUrl}/api/download/${NEWEST_JAR_ID}`);
   await full.arrayBuffer();
-  await fetch(`${baseUrl}/api/download/757856664`, { headers: { Range: 'bytes=0-1' } }).then((r) => r.arrayBuffer());
+  await fetch(`${baseUrl}/api/download/${NEWEST_MRPACK_ID}`, { headers: { Range: 'bytes=0-1' } }).then((r) => r.arrayBuffer());
 
   const body = await (await fetch(`${baseUrl}/api/stats`)).json();
   assert.equal(body.totals.proxied, before + 1, 'exactly one new download recorded despite the range request');
-  assert.equal(body.byAssetId['757856668'], 2);
-  assert.equal(body.byAssetId['757856664'] ?? 0, 0, 'partial range fetch is not a download');
+  assert.equal(body.byAssetId[String(NEWEST_JAR_ID)], 2);
+  assert.equal(body.byAssetId[String(NEWEST_MRPACK_ID)] ?? 0, 0, 'partial range fetch is not a download');
 });
 
 test('HTML upstream responses fall back to the official asset URL', async () => {
   upstreamMode = 'html';
-  const res = await fetch(`${baseUrl}/api/download/757856668`, { redirect: 'manual' });
+  const res = await fetch(`${baseUrl}/api/download/${NEWEST_JAR_ID}`, { redirect: 'manual' });
   assert.equal(res.status, 302);
-  assert.match(res.headers.get('location'), /\/asset\/azyronclient-1\.0\.0\.jar$/);
+  assert.match(res.headers.get('location'), /\/asset\/azyronclient-2\.1\.0%2Bmc1\.21\.11\.jar$/);
   upstreamMode = 'ok';
 });
 
@@ -225,8 +309,11 @@ test('changelog endpoint lists releases', async () => {
   const res = await fetch(`${baseUrl}/api/releases`);
   const body = await res.json();
   assert.equal(body.ok, true);
-  assert.equal(body.releases[0].tag, 'azyronclient-v1.0.0');
-  assert.equal(body.releases[0].assets.length, 2);
+  assert.equal(body.releases[0].tag, V2_TAG, 'V2.1.0 is the latest release');
+  assert.equal(body.releases[0].assets.length, 24);
+  assert.equal(body.releases[0].version, '2.1.0');
+  // Older releases stay in the history — genuine data, never deleted.
+  assert.equal(body.releases[1].tag, 'azyronclient-v1.0.0');
 });
 
 test('serves the static site (docs/) and its 404 page', async () => {

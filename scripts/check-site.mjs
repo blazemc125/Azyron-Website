@@ -226,6 +226,40 @@ if (!errors.length) ok('hidden attribute is enforced by CSS');
   if (!errors.length) ok('visitor panel present, labelled, configurable and never hardcoded');
 }
 
+/* ------------------- 7c. V2.1.0 is the release the site actually advertises */
+{
+  const index = read(join(SITE, 'index.html'));
+  const data = read(join(SITE, 'assets/js/github-data.js'));
+
+  // The site must not still be pointing at the superseded V1 release.
+  for (const [label, text] of [
+    ['docs/index.html', index],
+    ['docs/assets/js/github-data.js', data],
+  ]) {
+    const stale = text.match(/azyronclient-v1\.0\.0|azyronclient-1\.0\.0|azyron-client-1\.0\.0/);
+    if (stale) fail(`${label}: still references the V1 release (${stale[0]}) — V2.1.0 is the current release`);
+  }
+
+  if (!/azyronclient-v2\.1\.0/.test(data)) fail('docs/assets/js/github-data.js: must track azyronclient-v2.1.0');
+
+  // The version badge and structured data must agree with the release.
+  if (!/"softwareVersion":\s*"2\.1\.0"/.test(index)) fail('docs/index.html: softwareVersion must be 2.1.0');
+  if (!/id="navVersion">v2\.1\.0</.test(index)) fail('docs/index.html: the version badge must read v2.1.0');
+
+  // Every asset of the release must be reachable: the version list container and
+  // the renderer that fills it must both exist.
+  for (const id of ['liveGrid', 'mcList', 'mcAll', 'mcAllToggle']) {
+    if (!index.includes(`id="${id}"`)) fail(`docs/index.html: missing #${id} (all release assets must be reachable)`);
+  }
+  const app = read(join(SITE, 'assets/js/app.js'));
+  for (const fn of ['renderVersionList', 'paintVersionCounts', 'groupByMinecraft']) {
+    if (!app.includes(fn)) fail(`docs/assets/js/app.js: ${fn} is missing — assets would not all be listed`);
+  }
+  if (!/data-mc-downloads/.test(app)) fail('docs/assets/js/app.js: per-file download counts are not rendered');
+
+  if (!errors.length) ok('V2.1.0 is the advertised release and every asset is reachable');
+}
+
 /* --------------------------------------------------- 8. size budget (warning) */
 const totalKb = listFiles(SITE)
   .filter((f) => !f.endsWith('.woff2'))

@@ -553,6 +553,29 @@ html { scrollbar-color: rgba(255,255,255,0.22) #000; }
 
 /* ---------------------------------------------------------------- asset cards */
 .assets { display: grid; gap: 1.1rem; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+
+/* A release can carry many files (V2.1.0 ships 24). At that density the cards
+   tighten up and use a narrower column so the section stays scannable instead
+   of becoming a 24-screen scroll. */
+.assets[data-count='many'] {
+  gap: 0.7rem;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+
+.assets[data-count='many'] .asset {
+  gap: 0.65rem;
+  padding: 1rem;
+  border-radius: var(--radius);
+}
+
+.assets[data-count='many'] .asset__name { font-size: 0.8rem; line-height: 1.35; }
+.assets[data-count='many'] .asset__desc { display: none; }
+.assets[data-count='many'] .asset__icon { width: 30px; height: 30px; }
+.assets[data-count='many'] .asset__meta { gap: 0.5rem; }
+.assets[data-count='many'] .asset__meta-k { font-size: 0.48rem; }
+.assets[data-count='many'] .asset__meta-v { font-size: 0.8rem; }
+.assets[data-count='many'] .asset__actions { gap: 0.4rem; }
+.assets[data-count='many'] .asset__direct-label { display: none; }
 .asset {
   position: relative; display: flex; flex-direction: column; gap: 1.05rem;
   padding: 1.5rem; border-radius: var(--radius-lg);
@@ -1711,4 +1734,285 @@ html.no-js [data-reveal] { opacity: 1; transform: none; }
 @media (prefers-reduced-motion: reduce) {
   .visitors__v[data-bump='true'] { animation: none; }
   .visitors__status[data-state='live'] .visitors__status-dot::after { animation: none; opacity: 0.6; }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   ALL MINECRAFT VERSIONS — one row per version, JAR + MRPACK side by side
+   V2.1.0 ships a file per Minecraft version, so every version has to be
+   reachable without turning the page into 24 identical hero cards.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.dl-card__mc {
+  display: inline-block;
+  margin-left: 0.45rem;
+  padding: 0.05rem 0.4rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  letter-spacing: 0.06em;
+  color: var(--text-2);
+  vertical-align: middle;
+}
+
+.mc-all {
+  margin-top: clamp(1.5rem, 3.5vw, 2.25rem);
+  border-top: 1px solid var(--line);
+  padding-top: clamp(1.25rem, 3vw, 1.75rem);
+}
+
+.mc-all__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.mc-all__title {
+  font-family: var(--font-display);
+  font-size: clamp(1rem, 2.2vw, 1.15rem);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+
+.mc-all__sub {
+  flex: 1 1 16rem;
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-3);
+}
+
+.mc-all__toggle {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+  padding: 0.5rem 0.95rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+  transition: background 0.25s ease, border-color 0.25s ease, transform 0.25s ease;
+}
+
+.mc-all__toggle:hover { background: var(--surface-3); border-color: var(--white); transform: translateY(-1px); }
+.mc-all__toggle:focus-visible { outline: 2px solid var(--white); outline-offset: 2px; }
+.mc-all__toggle svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.3s var(--ease-io);
+}
+.mc-all__toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
+
+.mc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  animation: mcReveal 0.35s var(--ease-io);
+}
+
+@keyframes mcReveal {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.mc-row {
+  display: grid;
+  grid-template-columns: minmax(7.5rem, 0.6fr) 1fr 1fr;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  transition: border-color 0.25s ease, background 0.25s ease;
+}
+
+.mc-row:hover { border-color: var(--line-strong); background: var(--surface-2); }
+
+/* The version the page recommends is visually anchored, not just listed. */
+.mc-row[data-recommended='true'] {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+}
+
+.mc-row__ver {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.mc-row__ver strong {
+  font-family: var(--font-display);
+  font-size: 0.92rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.mc-row__badge {
+  font-family: var(--font-mono);
+  font-size: 0.52rem;
+  letter-spacing: 0.12em;
+  color: var(--ok);
+}
+
+.mc-row__badge--none { color: var(--text-4); }
+
+/* One downloadable file inside a version row. */
+.mc-file {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.35rem 0.5rem;
+  border-radius: 8px;
+}
+
+.mc-file__type {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 0.52rem;
+  letter-spacing: 0.1em;
+  padding: 0.14rem 0.36rem;
+  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+}
+
+.mc-file__type--jar { color: var(--text); }
+.mc-file__type--mrpack { color: var(--text); border-color: var(--white); }
+
+.mc-file__body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.mc-file__name {
+  font-size: 0.72rem;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mc-file__stats {
+  display: flex;
+  gap: 0.6rem;
+  font-family: var(--font-mono);
+  font-size: 0.54rem;
+  letter-spacing: 0.06em;
+  color: var(--text-4);
+}
+
+.mc-file__stats b { color: var(--text-2); font-weight: 500; }
+
+.mc-file__get {
+  flex: none;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.38rem 0.6rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.55rem;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.mc-file__get:hover { background: var(--white); border-color: var(--white); color: var(--black); }
+.mc-file__get:focus-visible { outline: 2px solid var(--white); outline-offset: 2px; }
+.mc-file__get svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+.mc-row__missing {
+  font-size: 0.7rem;
+  color: var(--text-4);
+  font-style: normal;
+}
+
+@media (max-width: 720px) {
+  .mc-row {
+    grid-template-columns: 1fr;
+    gap: 0.35rem;
+    padding: 0.75rem;
+  }
+  .mc-row__ver {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .mc-file { padding: 0.3rem 0; }
+  .mc-all__toggle { margin-left: 0; width: 100%; justify-content: center; }
+}
+
+/* Changelog: a 24-file release is summarised, with the full list on demand. */
+.timeline__filesum {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.timeline__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  letter-spacing: 0.08em;
+  color: var(--text-2);
+}
+
+.timeline__chip b { color: var(--text); font-weight: 600; }
+.timeline__chip--muted { border-color: var(--line); color: var(--text-3); }
+
+.timeline__all { margin-top: 0.5rem; }
+
+.timeline__all > summary {
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  letter-spacing: 0.1em;
+  color: var(--text-3);
+  padding: 0.3rem 0;
+  list-style: none;
+  transition: color 0.2s ease;
+}
+
+.timeline__all > summary::-webkit-details-marker { display: none; }
+.timeline__all > summary::before {
+  content: '+ ';
+  color: var(--text-2);
+}
+.timeline__all[open] > summary::before { content: '− '; }
+.timeline__all > summary:hover { color: var(--text); }
+
+.timeline__filelist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.4rem;
 }

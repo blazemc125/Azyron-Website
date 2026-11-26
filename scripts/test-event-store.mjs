@@ -20,9 +20,9 @@ import { mergeSources } from '../docs/assets/js/counter.js';
 /* ------------------------------------------------------------------- kinds */
 
 test('eventKind maps real file extensions and nothing else', () => {
-  assert.equal(eventKind('azyronclient-1.0.0.jar'), 'jar');
-  assert.equal(eventKind('AZYRONCLIENT-1.0.0.JAR'), 'jar');
-  assert.equal(eventKind('azyron-client-1.0.0.mrpack'), 'mrpack');
+  assert.equal(eventKind('azyronclient-2.1.0+mc1.21.11.jar'), 'jar');
+  assert.equal(eventKind('AZYRONCLIENT-2.1.0+MC1.21.11.JAR'), 'jar');
+  assert.equal(eventKind('azyron-client-2.1.0+mc1.21.11.mrpack'), 'mrpack');
   assert.equal(eventKind('notes.txt'), 'file');
   assert.equal(eventKind(''), 'file');
   assert.equal(eventKind(undefined), 'file');
@@ -34,14 +34,14 @@ test('normaliseEvent accepts a well-formed event and canonicalises the time', ()
   const event = normaliseEvent({
     id: 'e1',
     assetId: 757856668,
-    name: 'azyronclient-1.0.0.jar',
+    name: 'azyronclient-2.1.0+mc1.21.11.jar',
     at: '2026-11-17T15:04:11.500Z',
     count: 1,
   });
   assert.deepEqual(event, {
     id: 'e1',
     assetId: 757856668,
-    name: 'azyronclient-1.0.0.jar',
+    name: 'azyronclient-2.1.0+mc1.21.11.jar',
     kind: 'jar',
     at: '2026-11-17T15:04:11.500Z',
     count: 1,
@@ -49,7 +49,7 @@ test('normaliseEvent accepts a well-formed event and canonicalises the time', ()
 });
 
 test('normaliseEvent derives kind from the file name when absent', () => {
-  const event = normaliseEvent({ name: 'azyron-client-1.0.0.mrpack', at: '2026-11-17T15:00:00Z', count: 1 });
+  const event = normaliseEvent({ name: 'azyron-client-2.1.0+mc1.21.11.mrpack', at: '2026-11-17T15:00:00Z', count: 1 });
   assert.equal(event.kind, 'mrpack');
 });
 

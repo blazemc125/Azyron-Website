@@ -22,11 +22,11 @@
    shape a future writer must produce:
 
      {
-       "id":       "757856668@2026-11-17T15:04:11Z",  // stable, dedupes
-       "assetId":  757856668,
-       "name":     "azyronclient-1.0.0.jar",
+       "id":       "791404565@2026-11-26T15:04:11Z",  // stable, dedupes
+       "assetId":  791404565,
+       "name":     "azyronclient-2.1.0+mc1.21.11.jar",
        "kind":     "jar" | "mrpack",
-       "at":       "2026-11-17T15:04:11Z",            // ISO-8601 UTC
+       "at":       "2026-11-26T15:04:11Z",            // ISO-8601 UTC
        "count":    1                                   // always 1 per event
      }
 

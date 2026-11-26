@@ -42,7 +42,7 @@ export const SAFE_POLL_MS = 5000;
 const DEFAULTS = {
   owner: 'blazemc125',
   repo: 'AzyronClient',
-  tag: 'azyronclient-v1.0.0',
+  tag: 'azyronclient-v2.1.0',
 };
 
 const CACHE_TTL_MS = 1000; // may be raised automatically when rate-limited
@@ -124,6 +124,34 @@ const assetKind = (name) => {
   return 'file';
 };
 
+/**
+ * The Minecraft version an asset targets, read from its own file name.
+ *
+ * V2.1.0 ships one JAR and one .mrpack per Minecraft version
+ * (e.g. `azyronclient-2.1.0+mc1.21.11.jar`), so the version is part of the
+ * identity of the file rather than a property of the release. Returns null for
+ * a file that does not name a version — the UI groups those separately instead
+ * of guessing one.
+ */
+export function minecraftOf(name = '') {
+  const match = /mc(\d+\.\d+(?:\.\d+)?)/i.exec(String(name));
+  return match ? match[1] : null;
+}
+
+/** Sort Minecraft versions numerically (1.21.2 before 1.21.10), never as text. */
+export function compareMinecraft(a, b) {
+  if (a === b) return 0;
+  if (a === null) return 1; // unversioned files sort last
+  if (b === null) return -1;
+  const pa = String(a).split('.').map(Number);
+  const pb = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
 /** Map GitHub's raw release JSON to the compact shape the UI consumes. */
 export function normalizeRelease(raw) {
   const assets = (raw.assets || []).map((asset) => ({
@@ -134,6 +162,7 @@ export function normalizeRelease(raw) {
     downloads: asset.download_count ?? 0,
     contentType: asset.content_type || 'application/octet-stream',
     kind: assetKind(asset.name),
+    minecraft: minecraftOf(asset.name),
     updatedAt: asset.updated_at || null,
     browserDownloadUrl: asset.browser_download_url,
   }));
@@ -156,6 +185,7 @@ export function normalizeRelease(raw) {
     draft: Boolean(raw.draft),
     htmlUrl: raw.html_url || api.releasePageUrl(),
     assets,
+    minecraftVersions: [...new Set(assets.map((a) => a.minecraft).filter(Boolean))].sort(compareMinecraft),
     totals: {
       downloads,
       files: assets.length,

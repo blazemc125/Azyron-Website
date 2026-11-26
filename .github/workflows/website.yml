@@ -107,6 +107,15 @@ jobs:
       #
       # The harness imports azyron-website/server.js, so that app's deps must
       # exist first — hence the npm ci here rather than relying on a later step.
+      # The V2.1.0 page: 24 assets across 12 Minecraft versions must all be
+      # listed and downloadable, and no V1 reference may survive.
+      - name: Test the V2.1.0 download page (all release assets)
+        if: steps.filter.outputs.changed == 'true'
+        shell: bash
+        run: |
+          npm install --no-save --no-audit --no-fund jsdom
+          node --test scripts/test-downloads-v2.mjs
+
       - name: Test the unique visitor counter (browser client + API)
         if: steps.filter.outputs.changed == 'true'
         shell: bash

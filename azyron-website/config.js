@@ -17,7 +17,7 @@ export const config = {
     owner: process.env.GH_OWNER || 'blazemc125',
     repo: process.env.GH_REPO || 'AzyronClient',
     // The release the whole site is built around.
-    tag: process.env.GH_TAG || 'azyronclient-v1.0.0',
+    tag: process.env.GH_TAG || 'azyronclient-v2.1.0',
     // Optional personal-access token. Not required for public repositories,
     // but raises the GitHub rate limit from 60 to 5000 requests / hour.
     token: process.env.GITHUB_TOKEN || '',

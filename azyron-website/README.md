@@ -4,7 +4,7 @@
 
 Premium black-and-white download site for AZYRON CLIENT, published **free on GitHub Pages**
 and wired to the **live** GitHub release
-[`azyronclient-v1.0.0`](https://github.com/blazemc125/AzyronClient/releases/tag/azyronclient-v1.0.0)
+[`azyronclient-v2.1.0`](https://github.com/blazemc125/AzyronClient/releases/tag/azyronclient-v2.1.0)
 of [`blazemc125/AzyronClient`](https://github.com/blazemc125/AzyronClient).
 
 **Live URL after enabling Pages:** <https://blazemc125.github.io/AzyronWebsite/>
@@ -61,7 +61,8 @@ First load can take up to a minute while GitHub issues the HTTPS certificate. Th
 Check all four:
 
 - [ ] The hero shows the AZYRON logo, `PERFORMANCE. SMOOTHNESS. STYLE.` and a **download counter with a real number**.
-- [ ] **Downloads** lists `azyron-client-1.0.0.mrpack` (6.9 MB) and `azyronclient-1.0.0.jar` (161 KB), each with its own real download count.
+- [ ] **Downloads** lists **all 24 files** of V2.1.0 — a JAR and a `.mrpack` for each Minecraft version
+      from 1.21 to 1.21.11 — each with its real name, size, GitHub download count and direct download button.
 - [ ] The **sync chip** next to the stats reads `Live · updated …`.
 - [ ] Clicking **DOWNLOAD** starts the file immediately and a progress bar appears.
 
@@ -94,7 +95,7 @@ Check all four:
 
 | Requirement | How it works on a static host |
 | --- | --- |
-| Live GitHub release data | Browser calls `api.github.com/repos/blazemc125/AzyronClient/releases/tags/azyronclient-v1.0.0` |
+| Live GitHub release data | Browser calls `api.github.com/repos/blazemc125/AzyronClient/releases/tags/azyronclient-v2.1.0` |
 | Latest version, notes, date | Rendered from that response (never hard-coded) |
 | All release assets | Cards with name, kind, real size and real per-asset `download_count` |
 | Refresh every 5 s | Poll loop with adaptive back-off — see *Rate limits* below |
@@ -107,40 +108,42 @@ Check all four:
 | Live download cards | JAR + MRPACK cards, combined total, 1-second refresh, pulsing LIVE badge, animated counts |
 | Sections | Home · Downloads · Features · Changelog · About · Support |
 
-### The download counter: "Downloads Since Launch"
+### The download counters: "Since V2 Launch" and all-time
 
-The headline number starts at **0** and counts only downloads that happened after
-the counter went live:
+V2.1.0 ships **24 files** (12 Minecraft versions × JAR + MRPACK), so the page shows two
+different things and never mixes them up:
 
+| Figure | What it means | Where |
+| --- | --- | --- |
+| **SINCE V2 LAUNCH** | downloads after V2.1.0 went live, per file and summed over every version | headline, cards, version list |
+| **ALL-TIME (GITHUB)** | GitHub's own lifetime count for that file | cards, version list |
+
+The headline is `live GitHub download_count − baseline for the current release`. The baseline
+is a snapshot of GitHub's counters taken when V2.1.0 launched, so the counter starts at exactly
+0 and every increment is a real download GitHub recorded after that moment.
+
+**History is never deleted.** `docs/data/counter-baseline.json` stores one scope per release
+line (`scopes`):
+
+```json
+{
+  "currentTag": "azyronclient-v2.1.0",
+  "scopes": {
+    "azyronclient-v1.0.0": { "launchedAt": "2026-11-17T14:21:37Z", "baseline": { … } },
+    "azyronclient-v2.1.0": { "launchedAt": "…", "baseline": { …24 assets… } }
+  }
+}
 ```
-sinceLaunch = live GitHub download_count − baseline captured at launch
+
+The site picks the scope matching the release it is displaying (`scopeFor()`), so pointing the
+site at an older release still reports that release's real figures. Re-running
+`scripts/reset-baseline.mjs` will **not** move an existing scope — re-zeroing requires
+`--force-scope`, because moving a baseline forward silently discards downloads already shown.
+
+```bash
+node scripts/reset-baseline.mjs --dry-run   # show the snapshot it would write
+node scripts/reset-baseline.mjs             # snapshot the current release (idempotent)
 ```
-
-- The baseline is a snapshot of GitHub's historical counters stored in
-  [`docs/data/counter-baseline.json`](../docs/data/counter-baseline.json).
-  It is set **once**, at launch — never reset, so the number can't drift or go backwards.
-- Every increment is a **real download**: GitHub increments `download_count` when
-  somebody actually pulls the asset from its release storage, which is the same URL
-  the DOWNLOAD buttons hand to the browser. Nothing is random or hard-coded.
-- **JAR and MRPACK are counted separately**, each against its own baseline, and
-  shown under the headline figure.
-- The UI re-checks GitHub **every second**. Clicking DOWNLOAD files a small *claim*
-  (see below) so the number rises once and never falls back while GitHub catches up.
-  The claim is per-browser and never reaches other visitors.
-- Every figure shown on the site is a total counted **since the reset** — the
-  headline, the two live cards, the combined total, the stats bar and the per-file
-  cards. GitHub's lifetime totals are deliberately not displayed, so nothing on the
-  page contradicts the reset; they remain on the GitHub release page if anyone
-  wants them.
-
-Why not increment a counter on click? GitHub Pages runs no server, and there is no
-write-only token that can be safely handed to a browser — any click-counter would be
-either per-browser or console-editable. Deriving the number from GitHub's own download
-log keeps it global, real and tamper-resistant.
-
-Tests: `node --test scripts/test-counter.mjs` (12 tests, run in CI) cover the zero start,
-independent JAR/MRPACK counting, the never-negative guarantee, and new assets published
-after launch.
 
 ### Download events (the shared backend contract)
 
@@ -353,7 +356,7 @@ you outgrow the static limits or want to host elsewhere.
 ```bash
 cd azyron-website
 npm install
-npm test        # 31 tests: mock-GitHub integration + visitor store guarantees
+npm test        # 32 tests: mock-GitHub integration (24-asset V2.1.0) + visitor store
 npm start       # http://localhost:3000
 ```
 
@@ -362,7 +365,7 @@ npm start       # http://localhost:3000
 
 | Route | Description |
 | --- | --- |
-| `GET /api/release` | Cached release payload + assets + totals |
+| `GET /api/release` | Cached release payload + **all 24 assets** + totals |
 | `GET /api/stats` | Lightweight counters for the live poll |
 | `GET /api/releases` | Release history for the Changelog |
 | `GET /api/download/:assetId` | Streams the real asset (Range supported) |

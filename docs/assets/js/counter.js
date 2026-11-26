@@ -18,6 +18,9 @@
    • JAR and MRPACK are tracked separately, each against its own baseline.
    • The baseline is only ever moved once, at launch. It is never reset, so the
      number cannot drift and cannot go backwards.
+   • Each release line keeps its OWN baseline scope. V2.1.0 counts from its own
+     launch, while the V1 scope stays in the file untouched, so switching the
+     headline to a new release never deletes or re-zeroes earlier history.
 
    WHY A BASELINE INSTEAD OF A COUNTER WE INCREMENT OURSELVES
    ----------------------------------------------------------
@@ -97,9 +100,52 @@ const kindOf = (name = '') => {
  * malformed so callers can fall back to showing nothing rather than a wrong
  * number.
  */
+/** One scope record, normalised. Returns null when it has nothing usable. */
+function parseScope(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const baseline = raw.baseline && typeof raw.baseline === 'object' ? raw.baseline : {};
+  const baselineByName = raw.baselineByName && typeof raw.baselineByName === 'object' ? raw.baselineByName : {};
+  const baselineByKind = raw.baselineByKind && typeof raw.baselineByKind === 'object' ? raw.baselineByKind : {};
+  const usable =
+    Object.keys(baseline).length > 0 ||
+    Object.keys(baselineByName).length > 0 ||
+    Object.keys(baselineByKind).length > 0;
+  if (!usable) return null;
+  return {
+    tag: raw.tag || null,
+    launchedAt: raw.launchedAt || null,
+    baseline,
+    baselineByName,
+    baselineByKind,
+    baselineTotal:
+      raw.baselineTotal !== null && raw.baselineTotal !== undefined && Number.isFinite(Number(raw.baselineTotal))
+        ? Number(raw.baselineTotal)
+        : null,
+  };
+}
+
+/**
+ * Pick the scope that applies to the release being displayed.
+ *
+ * The baseline file can carry several scopes (one per release line). We match on
+ * the release tag, and fall back to the current scope when the tag is unknown —
+ * never to some other release's numbers, which would produce a wrong figure.
+ */
+export function scopeFor(baseline, tag) {
+  if (!baseline) return null;
+  const scopes = baseline.scopes || {};
+  if (tag && scopes[tag]) return scopes[tag];
+  if (tag) {
+    // No scope for this tag: treat it as a brand-new release line. Counting it
+    // against another release's baseline would invent a number.
+    return { tag, launchedAt: null, baseline: {}, baselineByName: {}, baselineByKind: {}, baselineTotal: 0 };
+  }
+  return baseline.current || null;
+}
+
 export function parseBaseline(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const baseline = raw.baseline && typeof raw.baseline === 'object' ? raw.baseline : null;
+  const baseline = raw.baseline && typeof raw.baseline === 'object' ? raw.baseline : {};
   const baselineByName =
     raw.baselineByName && typeof raw.baselineByName === 'object' ? raw.baselineByName : {};
   const baselineByKind =
@@ -108,18 +154,37 @@ export function parseBaseline(raw) {
     (baseline && Object.keys(baseline).length > 0) ||
     (baselineByName && Object.keys(baselineByName).length > 0);
   const usableByKind = baselineByKind && Object.keys(baselineByKind).length > 0;
-  if (!usableByIdOrName && !usableByKind) return null;
+  // A multi-scope file is valid even if its top level is empty, so the
+  // top-level check must not reject it before the scopes are parsed.
+  const hasScopes = raw.scopes && typeof raw.scopes === 'object' && Object.keys(raw.scopes).length > 0;
+  if (!usableByIdOrName && !usableByKind && !hasScopes) return null;
+
+  // schemaVersion 2+: one scope per release line, current scope mirrored at the
+  // top level for backwards compatibility.
+  const scopes = {};
+  if (raw.scopes && typeof raw.scopes === 'object') {
+    for (const [tag, scopeRaw] of Object.entries(raw.scopes)) {
+      const scope = parseScope(scopeRaw);
+      if (scope) scopes[tag] = scope;
+    }
+  }
+
+  const current = parseScope(raw) || (raw.currentTag ? scopes[raw.currentTag] : null) || null;
 
   return {
+    schemaVersion: Number(raw.schemaVersion) || 1,
+    currentTag: raw.currentTag || raw.tag || null,
     launchedAt: raw.launchedAt || null,
     tag: raw.tag || null,
     baseline: baseline || {},
     baselineByName,
     baselineByKind: baselineByKind || {},
     baselineTotal:
-      Number.isFinite(Number(raw.baselineTotal)) && raw.baselineTotal !== null
+      raw.baselineTotal !== null && raw.baselineTotal !== undefined && Number.isFinite(Number(raw.baselineTotal))
         ? Number(raw.baselineTotal)
         : null,
+    scopes,
+    current,
   };
 }
 
@@ -169,10 +234,14 @@ const baselineFor = (baseline, asset, siblings = []) => {
  * @param {object|null} baseline     parsed baseline (see parseBaseline)
  */
 export function computeSinceLaunch(release, baseline) {
+  // Resolve the scope for THIS release before touching any asset, so a release
+  // with no scope of its own reports 0-since-launch rather than inheriting
+  // another version's history.
+  const scope = scopeFor(baseline, release?.tag) || baseline;
   const assets = release?.assets || [];
   const perAsset = assets.map((asset) => {
     const lived = Number(asset.downloads) || 0;
-    const base = baselineFor(baseline, asset, assets);
+    const base = baselineFor(scope, asset, assets);
     const since = clamp(lived - base);
     return {
       id: asset.id,
@@ -198,15 +267,40 @@ export function computeSinceLaunch(release, baseline) {
     total,
     byKind,
     perAsset,
-    baselineTotal: baseline
+    scopeTag: scope?.tag || null,
+    baselineTotal: scope
       ? perAsset.reduce((sum, entry) => sum + entry.baseline, 0)
       : null,
+    // Every download GitHub has ever recorded for this release. Shown alongside
+    // the since-launch figure so nothing about the past is hidden.
     liveTotal: perAsset.reduce((sum, entry) => sum + entry.live, 0),
-    launchedAt: baseline?.launchedAt || null,
+    launchedAt: scope?.launchedAt || null,
     /** False when we could not load the launch snapshot: the UI must then say
      *  so instead of presenting an un-baselined (too large) number. */
-    hasBaseline: Boolean(baseline),
+    hasBaseline: Boolean(scope),
+    /** True when this release has its own scope: its counter legitimately
+     *  starts at zero. Distinct from hasBaseline, which is about the file. */
+    hasScope: Boolean(baseline?.scopes?.[release?.tag] || (baseline && !baseline.scopes)),
   };
+}
+
+/**
+ * Combine JAR + MRPACK totals across every Minecraft version.
+ *
+ * V2.1.0 ships 12 JARs and 12 .mrpacks, so a per-kind figure is the sum over all
+ * of them. Pure function of the per-asset rows, so it can never disagree with
+ * the cards it is displayed next to.
+ */
+export function summariseKinds(perAsset = []) {
+  const byKind = {};
+  for (const entry of perAsset) {
+    byKind[entry.kind] = (byKind[entry.kind] || 0) + entry.since;
+  }
+  const liveByKind = {};
+  for (const entry of perAsset) {
+    liveByKind[entry.kind] = (liveByKind[entry.kind] || 0) + entry.live;
+  }
+  return { byKind, liveByKind };
 }
 
 /**
