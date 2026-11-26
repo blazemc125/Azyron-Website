@@ -582,7 +582,7 @@ function assetCardHtml(asset) {
         <span class="asset__meta-v" data-field="downloads">${formatNumber(asset.downloads)}</span>
       </div>
       <div class="asset__meta-item">
-        <span class="asset__meta-k">SINCE LAUNCH</span>
+        <span class="asset__meta-k">SINCE V2 LAUNCH</span>
         <span class="asset__meta-v" data-field="since" data-kind="${escapeHtml(asset.kind)}">${formatNumber(sinceValue)}</span>
       </div>
     </div>
