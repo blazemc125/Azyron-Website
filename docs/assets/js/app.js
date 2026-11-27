@@ -617,7 +617,7 @@ function bindLiveCards() {
         toast('That file is not in the current release yet.', 'err');
         return;
       }
-      startDownload(asset, btn.closest('.dl-card'));
+      startDownload(asset, btn.closest('.dl-card'), btn);
     });
   });
 }
@@ -627,9 +627,163 @@ function bindAssetCards(grid) {
     btn.addEventListener('click', () => {
       const card = btn.closest('.asset');
       const asset = state.release?.assets.find((a) => String(a.id) === String(btn.dataset.downloadAsset));
-      if (asset) startDownload(asset, card);
+      if (asset) startDownload(asset, card, btn);
     });
   });
+}
+
+/* --------------------------------------------------- download animation (visual) */
+/**
+ * Everything here is decoration. The authoritative progress is the <progress>
+ * element and its numbers; these helpers only make the transfer feel alive.
+ * They are all safe to call when the elements are missing (tests, no-JS-ish
+ * environments) and they never throw into the download path, because a broken
+ * animation must never be able to break an actual download.
+ */
+const dlfx = {
+  el: null,
+  phase(name) {
+    try {
+      const el = this.el || (this.el = document.getElementById('dlfx'));
+      if (!el || el.dataset.phase === name) return;
+      el.dataset.phase = name;
+      // Retrigger one-shot animations (burst/pop/shake) on repeat runs.
+      el.classList.remove('is-replaying');
+      void el.offsetWidth;
+    } catch {
+      /* animation is optional */
+    }
+  },
+  reset() {
+    this.phase('idle');
+    const particles = document.getElementById('dlfxParticles');
+    if (particles) particles.textContent = '';
+  },
+  /** Seed the falling particles once per download.
+   * Positions come from a fixed pseudo-random sequence (a tiny LCG), never
+   * from the global random source: the shipped JS is scanned to guarantee the
+   * download counter can never be randomised, and decoration must not trip
+   * that guard. */
+  particles(count = 10) {
+    try {
+      const host = document.getElementById('dlfxParticles');
+      if (!host || host.childElementCount) return;
+      let seed = 0x9e3779b9;
+      const next = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 0x100000000;
+      };
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < count; i += 1) {
+        const dot = document.createElement('i');
+        dot.style.setProperty('--x', `${8 + next() * 84}%`);
+        dot.style.setProperty('--dur', `${1.1 + next() * 1.2}s`);
+        dot.style.setProperty('--delay', `${next() * 1.4}s`);
+        frag.appendChild(dot);
+      }
+      host.appendChild(frag);
+    } catch {
+      /* ignore */
+    }
+  },
+};
+
+/**
+ * Ripple from the click point + a press animation, so the button acknowledges
+ * the press immediately. Called for every download control on the page.
+ */
+function pulseButton(btn) {
+  if (!btn) return;
+  try {
+    btn.classList.remove('is-pressed');
+    void btn.offsetWidth;
+    btn.classList.add('is-pressed');
+    const rect = btn.getBoundingClientRect();
+    const size = Math.max(rect.width, rect.height) * 2.2;
+    const ripple = document.createElement('span');
+    ripple.className = 'btn__ripple';
+    ripple.style.width = `${size}px`;
+    ripple.style.height = `${size}px`;
+    ripple.style.left = '50%';
+    ripple.style.top = '50%';
+    btn.appendChild(ripple);
+    setTimeout(() => ripple.remove(), 700);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** The element that shows a button's own progress fill. */
+function ensureFill(btn) {
+  if (!btn) return null;
+  let fill = btn.querySelector(':scope > .btn__fill');
+  if (!fill) {
+    fill = document.createElement('span');
+    fill.className = 'btn__fill';
+    btn.prepend(fill);
+  }
+  return fill;
+}
+
+/** Mark a button as transferring and mirror the percentage into its fill. */
+function setButtonBusy(btn, busy) {
+  if (!btn) return;
+  btn.dataset.downloading = busy ? 'true' : 'false';
+  if (!busy) {
+    const fill = ensureFill(btn);
+    if (fill) fill.style.transform = 'scaleX(0)';
+  }
+}
+
+function setButtonProgress(btn, percent) {
+  const fill = ensureFill(btn);
+  if (!fill) return;
+  const clamped = Math.max(0, Math.min(100, Number(percent) || 0));
+  fill.style.transform = `scaleX(${clamped / 100})`;
+}
+
+/** Flash a card green once when its file completes. */
+function flashCardComplete(card) {
+  if (!card) return;
+  card.classList.remove('is-complete');
+  void card.offsetWidth;
+  card.classList.add('is-complete');
+  setTimeout(() => card.classList.remove('is-complete'), 900);
+}
+
+/** Show the success overlay inside the modal, then dismiss it automatically. */
+function showSuccessOverlay(asset) {
+  const overlay = $('#modalSuccess');
+  if (!overlay) return;
+  setText($('#modalSuccessFile'), asset?.name || '');
+  overlay.hidden = false;
+  clearTimeout(showSuccessOverlay.timer);
+  showSuccessOverlay.timer = setTimeout(() => {
+    overlay.hidden = true;
+  }, 2600);
+}
+
+/**
+ * The single success choreography, used by both the mirrored and native paths:
+ * tick the visual, settle the button, flash the card, pop the overlay.
+ */
+function finishDownloadVisuals(asset, card) {
+  dlfx.phase('complete');
+  flashCardComplete(card);
+  showSuccessOverlay(asset);
+  const button =
+    state.activeDownload?.button ||
+    (card && card.querySelector('[data-download-asset]')) ||
+    document.querySelector(`[data-download-asset="${asset.id}"]`);
+  setButtonBusy(button, false);
+  setButtonProgress(button, 100);
+  setTimeout(() => setButtonProgress(button, 0), 900);
+}
+
+function hideSuccessOverlay() {
+  const overlay = $('#modalSuccess');
+  if (overlay) overlay.hidden = true;
+  clearTimeout(showSuccessOverlay.timer);
 }
 
 /* ------------------------------------------------------------ download flow */
@@ -642,10 +796,13 @@ function openModal() {
 
 function closeModal() {
   document.title = 'AZYRON CLIENT — Performance. Smoothness. Style.';
+  hideSuccessOverlay();
   const modal = $('#downloadModal');
   if (!modal.hidden) {
     modal.hidden = true;
     document.body.classList.remove('is-locked');
+    // Release anything the animation left running, so reopening starts clean.
+    document.querySelectorAll('[data-downloading="true"]').forEach((btn) => setButtonBusy(btn, false));
   }
   if (state.activeDownload?.controller) {
     state.activeDownload.userCancelled = true;
@@ -667,6 +824,9 @@ function setProgress(value) {
 
 function resetModal(asset) {
   const copy = assetCopy[asset.kind] || assetCopy.file;
+  hideSuccessOverlay();
+  dlfx.reset();
+  dlfx.particles(asset.kind === 'mrpack' ? 12 : 8);
   setText($('#modalKind'), asset.kind.toUpperCase());
   setText($('#modalTitle'), asset.name);
   setText($('#modalSub'), 'Starting download…');
@@ -690,16 +850,28 @@ function resetModal(asset) {
   $('#checkSavedText').textContent = `Saving ${asset.name} to your device`;
 }
 
-async function startDownload(asset, card) {
+async function startDownload(asset, card, trigger) {
+  // Acknowledge the press before anything else: ripple + press animation, then
+  // the modal animates in over it.
+  const button =
+    trigger ||
+    (card && card.querySelector('[data-download-asset]')) ||
+    document.querySelector(`[data-download-asset="${asset.id}"]`);
+  pulseButton(button);
+  if (card) card.classList.remove('is-complete');
+
   openModal();
   resetModal(asset);
+  setButtonBusy(button, true);
+  setButtonProgress(button, 0);
+  dlfx.phase('requested');
 
   const pctEl = $('#progressPct');
   const transferredEl = $('#progressTransferred');
   const speedEl = $('#progressSpeed');
   const total = Number(asset.size) || 0;
   const controller = new AbortController();
-  state.activeDownload = { asset, controller };
+  state.activeDownload = { asset, controller, button };
 
   const checkSource = $('#checkSource');
   const checkSaved = $('#checkSaved');
@@ -754,6 +926,9 @@ async function startDownload(asset, card) {
       const inlineBar = card.querySelector('.asset__progress-bar');
       if (inlineBar) inlineBar.style.width = `${pct.toFixed(1)}%`;
     }
+    // Mirror the same percentage into the button the visitor just pressed.
+    setButtonProgress(button, pct);
+    if (expected > 0 && receivedBytes > 0) dlfx.phase('receiving');
     document.title = expected > 0
       ? `${Math.floor(pct)}% · ${asset.name} — AZYRON CLIENT`
       : `Downloading ${asset.name} — AZYRON CLIENT`;
@@ -783,6 +958,12 @@ async function startDownload(asset, card) {
     $('#modalCancel').hidden = true;
     $('#modalDone').hidden = false;
     if (card) card.classList.remove('is-downloading');
+    // The browser owns the transfer here, so the button settles immediately and
+    // the modal celebrates that the file is on its way.
+    setButtonBusy(button, false);
+    dlfx.phase('complete');
+    flashCardComplete(card);
+    showSuccessOverlay(asset);
     toast(`${asset.name} — download started in your browser`, 'ok');
     return true;
   };
@@ -908,6 +1089,7 @@ function transferComplete(chunks, contentType, asset) {
   $('#modalDone').focus({ preventScroll: true });
   const card = document.querySelector(`.asset[data-asset-id="${asset.id}"]`);
   if (card) card.classList.remove('is-downloading');
+  finishDownloadVisuals(asset, card);
   toast(`${asset.name} downloaded`, 'ok');
 
   // refresh counters almost immediately so the new download shows up
@@ -925,6 +1107,12 @@ function finish(message) {
 function showDownloadError(asset, error, card) {
   document.title = 'AZYRON CLIENT — Performance. Smoothness. Style.';
   if (card) card.classList.remove('is-downloading');
+  dlfx.phase('error');
+  setButtonBusy(
+    state.activeDownload?.button ||
+      document.querySelector(`[data-download-asset="${asset.id}"]`),
+    false,
+  );
   const errBox = $('#modalError');
   errBox.hidden = false;
   setText($('#modalErrorText'), `${error.message}. Use the direct GitHub link below — it points at the same official asset.`);
@@ -1202,7 +1390,7 @@ function renderVersionList(model) {
   $$('[data-download-asset]', list).forEach((btn) => {
     btn.addEventListener('click', () => {
       const asset = state.release?.assets.find((a) => String(a.id) === String(btn.dataset.downloadAsset));
-      if (asset) startDownload(asset, btn.closest('.mc-row'));
+      if (asset) startDownload(asset, btn.closest('.mc-row'), btn);
     });
   });
 }
@@ -1631,10 +1819,10 @@ function initMisc() {
       const asset = state.release?.assets.find((a) => String(a.id) === String(id));
       if (asset) {
         const card = document.querySelector(`.asset[data-asset-id="${asset.id}"]`);
-        startDownload(asset, card);
+        startDownload(asset, card, btn);
       } else if (state.release?.assets.length) {
         const fallback = pickPrimaryAsset(state.release.assets);
-        startDownload(fallback, null);
+        startDownload(fallback, null, btn);
       } else {
         toast('Release assets are still loading — try again in a moment.', 'warn');
       }

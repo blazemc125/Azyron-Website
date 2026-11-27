@@ -904,6 +904,24 @@
     </div>
 
     <div class="modal__body">
+
+      <!-- Animated download visual. Purely decorative: the real, accessible
+           progress is the <progress> element below and the numbers beside it. -->
+      <div class="dlfx" id="dlfx" data-phase="idle" aria-hidden="true">
+        <span class="dlfx__ring"></span>
+        <span class="dlfx__ring dlfx__ring--2"></span>
+        <span class="dlfx__pulse"></span>
+        <span class="dlfx__tile">
+          <svg class="dlfx__file" viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/></svg>
+          <svg class="dlfx__arrow" viewBox="0 0 24 24"><path d="M12 4v10m0 0 4-4m-4 4-4-4"/><path d="M5 19h14"/></svg>
+        </span>
+        <span class="dlfx__particles" id="dlfxParticles"></span>
+        <span class="dlfx__success">
+          <svg viewBox="0 0 24 24"><path d="m5 13 4.5 4.5L19 7"/></svg>
+        </span>
+        <span class="dlfx__burst"></span>
+      </div>
+
       <div class="progress-wrap">
         <progress class="progress" id="progressEl" max="100" aria-label="Download progress">0%</progress>
       </div>
@@ -932,6 +950,17 @@
           <span class="btn__label">DIRECT GITHUB LINK</span>
         </a>
       </div>
+    </div>
+
+    <!-- Success pop-up: confirms the file landed, then dismisses itself. -->
+    <div class="modal__success" id="modalSuccess" hidden aria-live="polite">
+      <span class="modal__success-burst" aria-hidden="true"></span>
+      <span class="modal__success-badge" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="m4.5 12.5 5 5L19.5 7"/></svg>
+      </span>
+      <p class="modal__success-title">Download started</p>
+      <p class="modal__success-file" id="modalSuccessFile">file</p>
+      <p class="modal__success-note">Saved to your device &middot; counted on GitHub</p>
     </div>
 
     <div class="modal__foot">
